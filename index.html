@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>은행 거래내역 → 희망이음 결의서 자동 입력 데모</title>
+<meta name="claude:search" content="은행 거래내역 엑셀을 올리면 칸을 자동으로 맞추고 중복을 거른 뒤, 규칙으로 예산과목을 분류해 결의서 입력값으로 바꾸는 제안용 데모입니다. 담당자가 확인 표에서 과목을 고치고 승인하면 검산을 거쳐 결의서 입력 순서를 화면 모형으로 보여 줍니다. 회계 자동화, 엑셀 정규화 도구.">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/static/pretendard.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  :root {
+    --ink: #1b2433; --sub: #5b6676; --line: #e3e7ee; --bg: #f6f7f9; --card: #fff;
+    --brand: #1f4e79; --brand-soft: #e8f0f8; --ok: #1e7b4f; --ok-soft: #e6f4ec;
+    --warn: #a15c00; --warn-soft: #fff3e0; --edit: #5b3fa8; --edit-soft: #efeafb; --bad: #b42318;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Pretendard, -apple-system, 'Malgun Gothic', sans-serif; color: var(--ink); background: var(--bg); font-size: 14px; line-height: 1.5; }
+  header { background: var(--brand); color: #fff; padding: 22px 28px 18px; }
+  header h1 { margin: 0 0 4px; font-size: 20px; font-weight: 700; }
+  header p { margin: 0; opacity: .85; font-size: 13px; }
+  .notice { background: var(--warn-soft); color: var(--warn); border-bottom: 1px solid #f3d9b1; padding: 9px 28px; font-size: 13px; }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 20px 60px; }
+  .steps { display: flex; gap: 6px; margin: 4px 0 18px; flex-wrap: wrap; }
+  .steps span { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; font-size: 12.5px; color: var(--sub); }
+  .steps span.on { background: var(--brand); color: #fff; border-color: var(--brand); }
+  section.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin-bottom: 16px; }
+  section.card h2 { margin: 0 0 4px; font-size: 16px; }
+  section.card .lead { margin: 0 0 14px; color: var(--sub); font-size: 13px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 7px; padding: 7px 13px; cursor: pointer; color: var(--ink); }
+  button:hover { border-color: #b9c2cf; }
+  button.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  button.primary:disabled { opacity: .45; cursor: default; }
+  button.small { padding: 3px 8px; font-size: 12px; }
+  .drop { display: block; margin-top: 4px; border: 2px dashed #c6cfdb; border-radius: 10px; padding: 22px; text-align: center; color: var(--sub); background: #fafbfc; cursor: pointer; }
+  .drop.over { border-color: var(--brand); background: var(--brand-soft); }
+  .files { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 10px; margin-top: 14px; }
+  .file { border: 1px solid var(--line); border-radius: 8px; padding: 11px 13px; font-size: 13px; }
+  .file b { font-size: 13.5px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0; }
+  .chip { background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; font-size: 11.5px; color: var(--sub); }
+  .file .meta { color: var(--sub); font-size: 12.5px; }
+  .file input { border: 1px solid var(--line); border-radius: 5px; padding: 3px 6px; font: inherit; font-size: 12.5px; width: 170px; }
+  .stats { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+  .stat { border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; min-width: 100px; }
+  .stat .n { font-size: 18px; font-weight: 700; }
+  .stat .l { font-size: 12px; color: var(--sub); }
+  .stat.warn .n { color: var(--warn); } .stat.ok .n { color: var(--ok); }
+  .tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+  table { border-collapse: collapse; width: 100%; font-size: 12.8px; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+  th { background: #f1f4f8; font-weight: 600; color: #3a4556; position: sticky; top: 0; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tr.review { background: #fffaf2; }
+  td select, td input[type=text] { font: inherit; font-size: 12.5px; border: 1px solid var(--line); border-radius: 5px; padding: 2px 4px; background: #fff; }
+  td input.vendor { width: 150px; }
+  .badge { display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+  .b-rule { background: var(--ok-soft); color: var(--ok); }
+  .b-review { background: var(--warn-soft); color: var(--warn); }
+  .b-edit { background: var(--edit-soft); color: var(--edit); }
+  .muted { color: var(--sub); }
+  .in { color: #0b5cad; } .out { color: #9a3412; }
+  .recon { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+  .recon > div { border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; }
+  .recon .h { font-size: 12px; color: var(--sub); }
+  .recon .v { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .good { color: var(--ok); } .bad { color: var(--bad); }
+  .sim { display: grid; grid-template-columns: 1.25fr 1fr; gap: 14px; }
+  .win { border: 1px solid #c9d2de; border-radius: 8px; overflow: hidden; }
+  .win .bar { background: #eef2f7; padding: 7px 11px; font-size: 12.5px; color: #3a4556; border-bottom: 1px solid #c9d2de; display: flex; justify-content: space-between; }
+  .win .body { padding: 10px 11px; font-size: 12.5px; }
+  .grid2 { display: grid; grid-template-columns: 90px 1fr 90px 1fr; gap: 5px 8px; align-items: center; margin-bottom: 8px; }
+  .fld { border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; min-height: 24px; background: #fff; transition: background .2s; }
+  .fld.fill { background: #fff7cc; }
+  .lbl { color: var(--sub); font-size: 12px; }
+  .btns { display: flex; gap: 5px; justify-content: flex-end; margin: 8px 0; }
+  .btns span { border: 1px solid #c9d2de; border-radius: 4px; padding: 2px 8px; font-size: 12px; background: #fff; }
+  .btns span.hit { background: var(--brand); color: #fff; border-color: var(--brand); }
+  .log { border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; height: 300px; overflow-y: auto; font-size: 12.3px; background: #fbfcfd; }
+  .log div { margin-bottom: 3px; }
+  .rules { font-size: 12.5px; }
+  .rules td { white-space: normal; }
+  details summary { cursor: pointer; color: var(--brand); font-weight: 600; margin-top: 6px; }
+  .toast { position: fixed; right: 18px; bottom: 18px; background: var(--ink); color: #fff; padding: 10px 14px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .25s; pointer-events: none; max-width: 360px; }
+  .toast.show { opacity: .95; }
+  .foot { font-size: 12.5px; color: var(--sub); }
+  .foot li { margin-bottom: 3px; }
+  @media (max-width: 820px) { .sim, .recon { grid-template-columns: 1fr; } .grid2 { grid-template-columns: 80px 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>은행 거래내역 → 희망이음 결의서 자동 입력 (데모)</h1>
+  <p>은행 엑셀을 올리면 결의서 입력값으로 바꾸고, 담당자가 확인한 것만 희망이음 결의서관리 화면 순서대로 입력합니다.</p>
+</header>
+<div class="notice">이 페이지는 제안용 데모입니다. 예시 거래는 가상 데이터이고, 희망이음에는 접속하지 않으며 5단계는 입력 순서를 보여 주는 시뮬레이션입니다. 올린 파일은 이 브라우저 안에서만 처리되고 어디로도 전송되지 않습니다.</div>
+
+<main>
+  <div class="steps" id="steps">
+    <span data-s="1" class="on">1 파일 올리기</span><span data-s="2">2 자동 분류</span><span data-s="3">3 담당자 확인</span><span data-s="4">4 검산</span><span data-s="5">5 희망이음 입력</span>
+  </div>
+
+  <section class="card">
+    <h2>1. 은행 거래내역 올리기</h2>
+    <p class="lead">은행마다 칸 이름과 머리줄 위치가 달라도 "거래일자, 입금, 출금" 같은 칸 이름을 찾아 하나의 형식으로 맞춥니다. 같은 파일을 두 번 올려도 거래는 한 번만 들어갑니다.</p>
+    <div class="row" style="margin-bottom:10px">
+      <button class="primary" id="btnSamples">예시 3개 파일로 바로 해 보기</button>
+      <span class="muted">예시는 은행 3곳의 서로 다른 양식(안내줄 있음, 머리줄 한 줄, 합계줄 있음)을 흉내 낸 가상 데이터입니다.</span>
+    </div>
+    <label class="drop" id="drop">여기에 은행 엑셀(xlsx·xls·csv)을 끌어다 놓거나 눌러서 고르세요
+      <input type="file" id="fileInput" multiple accept=".xlsx,.xls,.csv" hidden>
+    </label>
+    <div class="files" id="files"></div>
+  </section>
+
+  <section class="card" id="secReview" hidden>
+    <h2>2~3. 자동 분류와 담당자 확인</h2>
+    <p class="lead">규칙에 걸린 거래는 예산과목이 자동으로 붙고, 안 걸린 거래는 "확인 필요"로 남습니다. 담당자가 과목을 고르면 그 거래처를 규칙으로 저장해 다음 달부터 자동으로 붙게 할 수 있습니다. 승인한 거래만 희망이음에 입력합니다.</p>
+    <div class="stats" id="stats"></div>
+    <div class="row" style="margin-bottom:10px">
+      <label><input type="checkbox" id="onlyReview"> 확인 필요·수정한 것만 보기</label>
+      <button id="btnApproveRule">규칙으로 분류된 거래 모두 승인</button>
+      <button id="btnApproveNone">승인 모두 해제</button>
+    </div>
+    <div class="tablewrap"><table id="tbl"></table></div>
+    <details>
+      <summary>분류 규칙 보기 (<span id="ruleCount"></span>개)</summary>
+      <p class="muted" style="margin:6px 0">데모용 예시 규칙입니다. 실제로는 기관의 지난 결의서(거래처별로 어떤 과목을 썼는지)로 첫 규칙을 만들고, 담당자가 고칠 때마다 늘어납니다.</p>
+      <div class="tablewrap"><table class="rules" id="rulesTbl"></table></div>
+      <div class="row" style="margin-top:8px"><button id="btnResetRules" class="small">예시 규칙으로 되돌리기</button></div>
+    </details>
+  </section>
+
+  <section class="card" id="secRecon" hidden>
+    <h2>4. 검산</h2>
+    <p class="lead">원본 엑셀의 건수와 입금·출금 합계가 결의 대상과 같은지 봅니다. 하나라도 다르면 희망이음 입력을 막습니다.</p>
+    <div class="recon" id="recon"></div>
+    <p class="muted" id="reconNote" style="margin:8px 0 0"></p>
+  </section>
+
+  <section class="card" id="secSim" hidden>
+    <h2>5. 희망이음 입력 (시뮬레이션)</h2>
+    <p class="lead">실제 버전은 담당자 PC에서 담당자가 인증서로 로그인한 희망이음 화면에, 희망이음 ERP 회계 사용자 매뉴얼의 결의서 작성 순서(신규 → 결의정보 → 행추가 → 결의내역 → 저장)대로 입력합니다. 여기서는 같은 순서를 화면 모형으로 보여 줍니다.</p>
+    <div class="row" style="margin-bottom:10px">
+      <button class="primary" id="btnSim">승인한 거래 입력 시작</button>
+      <label>속도 <select id="speed"><option value="450">보통</option><option value="120">빠르게</option></select></label>
+      <button id="btnExport" disabled>입력 결과 표 복사 (엑셀에 붙여넣기)</button>
+      <span class="muted" id="simState"></span>
+    </div>
+    <div class="sim">
+      <div class="win">
+        <div class="bar"><span>회계관리 &gt; 회계처리 &gt; 결의서관리 (모형)</span><span id="simCount"></span></div>
+        <div class="body">
+          <div class="btns"><span data-b="신규">신규</span><span data-b="저장">저장</span></div>
+          <div class="grid2">
+            <div class="lbl">결의일자</div><div class="fld" id="f_date"></div>
+            <div class="lbl">결의유형</div><div class="fld" id="f_type"></div>
+          </div>
+          <div class="btns"><span data-b="행추가">행추가</span></div>
+          <div class="grid2">
+            <div class="lbl">예산계정</div><div class="fld" id="f_account"></div>
+            <div class="lbl">결제수단</div><div class="fld" id="f_pay"></div>
+            <div class="lbl">과세구분</div><div class="fld" id="f_tax"></div>
+            <div class="lbl">계좌/카드</div><div class="fld" id="f_bank"></div>
+            <div class="lbl">상대계정</div><div class="fld" id="f_counter"></div>
+            <div class="lbl">거래처</div><div class="fld" id="f_vendor"></div>
+            <div class="lbl">자금원천</div><div class="fld" id="f_fund"></div>
+            <div class="lbl">금액</div><div class="fld" id="f_amount"></div>
+          </div>
+        </div>
+      </div>
+      <div class="log" id="log"><div class="muted">입력 기록이 여기에 남습니다.</div></div>
+    </div>
+  </section>
+
+  <section class="card" id="secSec">
+    <h2>보안: 거래내역이 어디로 가는가</h2>
+    <p class="lead">거래내역에는 후원자 이름, 직원 급여, 거래처 정보가 들어 있어 개인정보보호법 대상입니다. 실제 버전은 아래 원칙으로 만듭니다.</p>
+    <div class="tablewrap"><table class="rules">
+      <tr><th>무엇</th><th>원칙</th><th>이 데모에서</th></tr>
+      <tr><td>엑셀 원본</td><td>담당자 PC 안에서만 처리합니다. 개발자 서버나 외부 저장소로 올리지 않습니다. 처리 후 원본을 보관할지 지울지는 기관이 정합니다.</td><td>브라우저 안에서만 읽습니다. 업로드 요청이 없습니다.</td></tr>
+      <tr><td>공동인증서</td><td>희망이음 로그인은 담당자가 직접 합니다. 프로그램은 인증서 파일과 비밀번호를 저장하지도, 입력하지도 않습니다.</td><td>로그인된 상태를 가정한 모형입니다.</td></tr>
+      <tr><td>AI 분류</td><td>규칙에 안 걸린 거래만, 이름을 가린 뒤 보냅니다. 계좌번호와 잔액은 보내지 않습니다. 기관이 원하면 AI를 끄고 규칙만 씁니다.</td><td>아래 "AI로 보낼 내용"에서 가린 결과를 볼 수 있습니다.</td></tr>
+      <tr><td>작업 기록</td><td>입력 기록에는 결의번호, 일자, 금액만 남기고 사람 이름은 가립니다. 기록은 담당자 PC에만 둡니다.</td><td>시뮬레이션 기록은 화면을 닫으면 사라집니다.</td></tr>
+      <tr><td>분류 규칙</td><td>거래처 이름이 들어가므로 기관 PC에만 둡니다.</td><td>이 브라우저에만 저장합니다.</td></tr>
+    </table></div>
+    <div class="row" style="margin-top:12px">
+      <button id="btnAiPreview">AI로 보낼 내용 보기 (확인 필요 거래만)</button>
+      <span class="muted">예시 파일을 먼저 올려야 보입니다.</span>
+    </div>
+    <div id="aiPreview" style="margin-top:10px"></div>
+  </section>
+
+  <section class="card">
+    <h2>이 데모와 실제 버전의 차이</h2>
+    <ul class="foot">
+      <li>희망이음 결의서관리 화면에는 엑셀 일괄 등록 기능이 없고(ERP 회계 사용자 매뉴얼 기준), 외부연계는 복지부 인증 업체용입니다. 그래서 실제 버전은 담당자 PC의 로그인된 화면에 프로그램이 입력합니다. 착수 첫 주에 실제 화면에서 결의서 1건 자동 저장을 먼저 검증합니다.</li>
+      <li>예산과목은 「사회복지법인 및 사회복지시설 재무·회계 규칙」의 과목 구조를 따른 예시입니다. 실제로는 기관이 희망이음에 등록한 예산계정 목록을 씁니다.</li>
+      <li>데모는 규칙 분류만 합니다. 실제 버전은 규칙에 안 걸리는 거래에 AI가 과목 후보를 제안하고, 담당자가 승인한 것만 입력합니다.</li>
+      <li>분류 정확도는 기관의 과거 거래와 이미 입력된 결의서를 정답지로 삼아 측정해 보고합니다. 이 데모의 예시는 정답을 알고 만든 것이라 정확도 근거가 되지 않습니다.</li>
+    </ul>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+// 은행 엑셀 → 결의서 입력값 변환의 핵심 로직.
+// 화면(index.html)과 시험(test.js)이 같은 코드를 쓴다.
+
+// ---------- 1. 예산과목 (사회복지법인 및 사회복지시설 재무·회계 규칙 별표 구조를 따른 예시) ----------
+const ACCOUNTS = {
+  수입: [
+    '사업수입 > 사업수입 > 사업수입',
+    '보조금수입 > 보조금수입 > 국고보조금',
+    '보조금수입 > 보조금수입 > 시·도보조금',
+    '보조금수입 > 보조금수입 > 시·군·구보조금',
+    '보조금수입 > 보조금수입 > 기타보조금',
+    '후원금수입 > 후원금수입 > 지정후원금',
+    '후원금수입 > 후원금수입 > 비지정후원금',
+    '전입금 > 전입금 > 법인전입금',
+    '이월금 > 이월금 > 전년도이월금',
+    '잡수입 > 잡수입 > 불용품매각대',
+    '잡수입 > 잡수입 > 기타예금이자수입',
+    '잡수입 > 잡수입 > 기타잡수입',
+  ],
+  지출: [
+    '사무비 > 인건비 > 급여',
+    '사무비 > 인건비 > 제수당',
+    '사무비 > 인건비 > 일용잡급',
+    '사무비 > 인건비 > 퇴직금 및 퇴직적립금',
+    '사무비 > 인건비 > 사회보험부담비용',
+    '사무비 > 인건비 > 기타후생경비',
+    '사무비 > 업무추진비 > 기관운영비',
+    '사무비 > 업무추진비 > 회의비',
+    '사무비 > 운영비 > 여비',
+    '사무비 > 운영비 > 수용비 및 수수료',
+    '사무비 > 운영비 > 공공요금',
+    '사무비 > 운영비 > 제세공과금',
+    '사무비 > 운영비 > 차량비',
+    '사무비 > 운영비 > 기타운영비',
+    '재산조성비 > 시설비 > 시설비',
+    '재산조성비 > 시설비 > 자산취득비',
+    '재산조성비 > 시설비 > 시설장비유지비',
+    '사업비 > 운영비 > 생계비',
+    '사업비 > 운영비 > 의료비',
+    '사업비 > 운영비 > 연료비',
+    '잡지출 > 잡지출 > 잡지출',
+  ],
+};
+
+const TAX_TYPES = ['과세', '면세', '기타'];
+const FUND_SOURCES = ['보조금', '후원금', '사업수입', '법인전입금', '기타'];
+
+// ---------- 2. 기본 분류 규칙 (예시. 실제로는 기관의 지난 결의서로 만든다) ----------
+// dir: '입금' | '출금' | '' (둘 다)
+const DEFAULT_RULES = [
+  { kw: ['한국전력', '한전'], dir: '출금', account: '사무비 > 운영비 > 공공요금', tax: '과세', fund: '보조금', vendor: '한국전력공사' },
+  { kw: ['도시가스'], dir: '출금', account: '사무비 > 운영비 > 공공요금', tax: '과세', fund: '보조금' },
+  { kw: ['상수도', '수도요금'], dir: '출금', account: '사무비 > 운영비 > 공공요금', tax: '면세', fund: '보조금' },
+  { kw: ['KT', 'SKT', 'LGU', '유플러스', '인터넷요금', '휴대폰요금'], dir: '출금', account: '사무비 > 운영비 > 공공요금', tax: '과세', fund: '보조금' },
+  { kw: ['건강보험', '국민연금', '고용보험', '근로복지공단'], dir: '출금', account: '사무비 > 인건비 > 사회보험부담비용', tax: '기타', fund: '보조금' },
+  { kw: ['급여'], dir: '출금', account: '사무비 > 인건비 > 급여', tax: '기타', fund: '보조금' },
+  { kw: ['수수료'], dir: '출금', account: '사무비 > 운영비 > 수용비 및 수수료', tax: '면세', fund: '보조금' },
+  { kw: ['주유', '에너지'], dir: '출금', account: '사무비 > 운영비 > 차량비', tax: '과세', fund: '보조금' },
+  { kw: ['쿠팡', '다이소', '문구'], dir: '출금', account: '사무비 > 운영비 > 수용비 및 수수료', tax: '과세', fund: '보조금' },
+  { kw: ['보조금', '구청', '시청', '군청'], dir: '입금', account: '보조금수입 > 보조금수입 > 시·군·구보조금', tax: '기타', fund: '보조금' },
+  { kw: ['전입금'], dir: '입금', account: '전입금 > 전입금 > 법인전입금', tax: '기타', fund: '법인전입금' },
+  { kw: ['후원'], dir: '입금', account: '후원금수입 > 후원금수입 > 비지정후원금', tax: '기타', fund: '후원금' },
+  { kw: ['이자'], dir: '입금', account: '잡수입 > 잡수입 > 기타예금이자수입', tax: '기타', fund: '기타' },
+];
+
+// ---------- 3. 머리줄 찾기와 칸 맞추기 ----------
+const FIELD_SYNONYMS = {
+  date: ['거래일자', '거래일시', '거래일', '일자', '날짜'],
+  time: ['거래시간', '시간'],
+  out: ['출금금액', '출금액', '찾으신금액', '지급금액', '출금', '지급'],
+  in: ['입금금액', '입금액', '맡기신금액', '입금'],
+  bal: ['거래후잔액', '잔액'],
+  memo: ['적요', '거래내용', '거래구분'],
+  party: ['보낸분/받는분', '거래기록사항', '내용', '기재내용', '받는분', '보낸분', '의뢰인/수취인'],
+  note: ['송금메모', '메모', '비고'],
+};
+
+function norm(s) {
+  return String(s == null ? '' : s).replace(/\s+/g, '').replace(/\(원\)/g, '').trim();
+}
+
+// 위에서 20줄 안에서 은행 칸 이름이 가장 많이 나오는 줄을 머리줄로 본다.
+function findHeaderRow(rows) {
+  const all = Object.values(FIELD_SYNONYMS).flat().map(norm);
+  let best = -1, bestScore = 1;
+  for (let i = 0; i < Math.min(rows.length, 20); i++) {
+    const score = rows[i].filter(c => all.includes(norm(c))).length;
+    if (score > bestScore) { best = i; bestScore = score; }
+  }
+  return best;
+}
+
+// 칸 이름이 정확히 같은 것을 먼저, 없으면 포함하는 것을 고른다. 한 칸은 한 번만 쓴다.
+function mapColumns(header) {
+  const h = header.map(norm);
+  const used = new Set();
+  const map = {};
+  for (const pass of ['exact', 'contains']) {
+    for (const [field, syns] of Object.entries(FIELD_SYNONYMS)) {
+      if (map[field] !== undefined) continue;
+      for (const syn of syns.map(norm)) {
+        const idx = h.findIndex((c, i) => !used.has(i) && (pass === 'exact' ? c === syn : c.includes(syn)));
+        if (idx >= 0) { map[field] = idx; used.add(idx); break; }
+      }
+    }
+  }
+  return map;
+}
+
+function parseAmount(v) {
+  if (v == null || v === '') return 0;
+  if (typeof v === 'number') return v;
+  const n = Number(String(v).replace(/[^0-9.\-]/g, ''));
+  return Number.isFinite(n) ? n : 0;
+}
+
+// "2026/11/03 09:12:44", "2026.11.03", "2026-11-03", 엑셀 날짜 숫자 모두 받는다.
+function parseDateTime(dateVal, timeVal) {
+  if (typeof dateVal === 'number' && dateVal > 20000 && dateVal < 80000) {
+    const ms = Math.round((dateVal - 25569) * 86400 * 1000);
+    const d = new Date(ms);
+    const p = n => String(n).padStart(2, '0');
+    return { date: `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}`, time: `${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}` };
+  }
+  const s = String(dateVal || '') + ' ' + String(timeVal || '');
+  const m = s.match(/(\d{4})\D{0,2}(\d{1,2})\D{0,2}(\d{1,2})/);
+  if (!m) return null;
+  const t = s.slice(m.index + m[0].length).match(/(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+  const p = n => String(n).padStart(2, '0');
+  return {
+    date: `${m[1]}-${p(m[2])}-${p(m[3])}`,
+    time: t ? `${p(t[1])}:${t[2]}:${p(t[3] || 0)}` : '',
+  };
+}
+
+// 엑셀 한 장(2차원 배열)을 거래 목록으로 바꾼다.
+function normalizeSheet(rows, sourceName) {
+  const report = { source: sourceName, headerRow: -1, columns: {}, rawRows: 0, skipped: [], txns: [] };
+  const hr = findHeaderRow(rows);
+  if (hr < 0) { report.error = '거래일자·입금·출금 같은 칸 이름을 찾지 못했습니다.'; return report; }
+  report.headerRow = hr;
+  const map = mapColumns(rows[hr]);
+  report.columns = Object.fromEntries(Object.entries(map).map(([k, i]) => [k, String(rows[hr][i])]));
+  if (map.date === undefined || (map.in === undefined && map.out === undefined)) {
+    report.error = '거래일자 또는 입금·출금 칸이 없습니다.'; return report;
+  }
+  for (let i = hr + 1; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r || r.every(c => String(c).trim() === '')) continue;
+    report.rawRows++;
+    const dt = parseDateTime(r[map.date], map.time !== undefined ? r[map.time] : '');
+    const inAmt = map.in !== undefined ? parseAmount(r[map.in]) : 0;
+    const outAmt = map.out !== undefined ? parseAmount(r[map.out]) : 0;
+    if (!dt) { report.skipped.push({ row: i + 1, reason: '날짜 아님(합계·안내 줄)', text: r.filter(Boolean).join(' ').slice(0, 40) }); continue; }
+    if (inAmt === 0 && outAmt === 0) { report.skipped.push({ row: i + 1, reason: '금액 0', text: r.filter(Boolean).join(' ').slice(0, 40) }); continue; }
+    const memo = map.memo !== undefined ? String(r[map.memo]).trim() : '';
+    const party = map.party !== undefined ? String(r[map.party]).trim() : '';
+    const note = map.note !== undefined ? String(r[map.note]).trim() : '';
+    const bal = map.bal !== undefined ? parseAmount(r[map.bal]) : null;
+    report.txns.push({
+      source: sourceName,
+      row: i + 1,
+      date: dt.date,
+      time: dt.time,
+      direction: inAmt > 0 ? '입금' : '출금',
+      amount: inAmt > 0 ? inAmt : outAmt,
+      balance: bal,
+      memo, party, note,
+      vendor: party || memo,
+    });
+  }
+  return report;
+}
+
+// ---------- 4. 중복 거르기 ----------
+function txnKey(t) {
+  return [t.date, t.time, t.direction, t.amount, t.balance, t.memo, t.party].join('|');
+}
+
+function dedupe(txns, seenKeys) {
+  const fresh = [], dup = [];
+  for (const t of txns) {
+    const k = txnKey(t);
+    if (seenKeys.has(k)) dup.push(t); else { seenKeys.add(k); fresh.push(t); }
+  }
+  return { fresh, dup };
+}
+
+// ---------- 5. 분류 ----------
+// 적요(memo)는 은행마다 "인터넷뱅킹", "자동이체"처럼 거래 방식인 경우가 많다.
+// 그래서 거래처·메모 칸을 먼저 보고, 둘 다 비었을 때만 적요를 본다.
+function classifyText(t) {
+  const main = (t.party + ' ' + t.note).trim();
+  return (main || t.memo).toUpperCase();
+}
+
+function classify(t, rules) {
+  const text = classifyText(t);
+  for (let i = 0; i < rules.length; i++) {
+    const r = rules[i];
+    if (r.dir && r.dir !== t.direction) continue;
+    const hit = r.kw.find(k => text.includes(String(k).toUpperCase()));
+    if (hit) {
+      return {
+        account: r.account, tax: r.tax, fund: r.fund,
+        vendor: r.vendor || t.vendor,
+        status: 'rule', ruleIndex: i, matched: hit,
+      };
+    }
+  }
+  return { account: '', tax: t.direction === '입금' ? '기타' : '과세', fund: '', vendor: t.vendor, status: 'review', ruleIndex: -1, matched: '' };
+}
+
+// 결의서 한 줄 = 희망이음 결의내역 칸
+function toResolution(t, rules, accountName) {
+  const c = classify(t, rules);
+  return {
+    ...t,
+    type: t.direction === '입금' ? '수입결의서' : '지출결의서',
+    account: c.account,
+    payMethod: '예금',
+    tax: c.tax,
+    bankAccount: accountName,
+    counterAccount: '보통예금',
+    vendor: c.vendor,
+    fund: c.fund,
+    status: c.status,
+    matched: c.matched,
+    approved: false,
+  };
+}
+
+// ---------- 6. 검산 ----------
+function reconcile(allTxns, resolutions) {
+  const sum = (arr, dir) => arr.filter(x => x.direction === dir).reduce((a, x) => a + x.amount, 0);
+  return {
+    srcCount: allTxns.length,
+    resCount: resolutions.length,
+    srcIn: sum(allTxns, '입금'), srcOut: sum(allTxns, '출금'),
+    resIn: sum(resolutions, '입금'), resOut: sum(resolutions, '출금'),
+  };
+}
+
+// 희망이음 결의서관리 화면에 넣는 순서 (공식 ERP 회계 매뉴얼 5.2.3)
+function entrySteps(r) {
+  return [
+    `회계관리 > 회계처리 > 결의서관리 열기`,
+    `[신규] 누르기`,
+    `결의정보: 결의일자 ${r.date}, 결의유형 ${r.type}`,
+    `[행추가] 누르기`,
+    `결의내역: 예산계정 "${r.account.split(' > ').pop()}", 결제수단 ${r.payMethod}, 과세구분 ${r.tax}, 계좌 ${r.bankAccount}, 상대계정 ${r.counterAccount}, 거래처 "${r.vendor}", 자금원천 ${r.fund || '(미지정)'}, 금액 ${r.amount.toLocaleString('ko-KR')}원`,
+    `[저장] 누르고 저장 완료 메시지와 결의번호 읽기`,
+  ];
+}
+
+const Core = { ACCOUNTS, TAX_TYPES, FUND_SOURCES, DEFAULT_RULES, FIELD_SYNONYMS, norm, findHeaderRow, mapColumns, parseAmount, parseDateTime, normalizeSheet, txnKey, dedupe, classify, toResolution, reconcile, entrySteps };
+if (typeof module !== 'undefined') module.exports = Core;
+
+</script>
+<script>
+// 데모용 예시 은행 거래내역. 실제 기관·실제 거래가 아니다.
+// 은행마다 칸 이름, 머리줄 위치, 금액 표기, 합계 줄이 다른 상황을 흉내 낸다.
+
+function withBalance(start, txns) {
+  let bal = start;
+  return txns.map(t => { bal = bal + (t.in || 0) - (t.out || 0); return { ...t, bal }; });
+}
+const won = n => n.toLocaleString('ko-KR');
+
+// 예시 A: 위에 안내 줄이 여러 개 있고, 날짜에 시간이 붙어 있는 양식
+function sampleA() {
+  const tx = withBalance(8200000, [
+    { d: '2026/11/03 09:12:44', out: 46200, memo: '자동이체', party: '한국전력공사 전기요금', exp: '공공요금' },
+    { d: '2026/11/05 14:01:09', in: 15000000, memo: '타행입금', party: '양천구청 운영비보조금', exp: '시·군·구보조금' },
+    { d: '2026/11/07 10:30:00', out: 3120000, memo: '인터넷뱅킹', party: '11월 급여', exp: '급여' },
+    { d: '2026/11/10 09:00:12', out: 412500, memo: '자동이체', party: '국민건강보험공단', exp: '사회보험부담비용' },
+    { d: '2026/11/10 09:00:40', out: 380000, memo: '자동이체', party: '국민연금공단', exp: '사회보험부담비용' },
+    { d: '2026/11/12 16:45:51', in: 300000, memo: '타행입금', party: '정기후원 홍OO', exp: '비지정후원금' },
+    { d: '2026/11/15 08:20:03', out: 66000, memo: '자동이체', party: 'KT 인터넷요금', exp: '공공요금' },
+    { d: '2026/11/18 11:11:11', out: 128400, memo: '체크카드', party: '쿠팡(주)', exp: '수용비 및 수수료' },
+    { d: '2026/11/20 13:05:27', out: 500, memo: '타행이체수수료', party: '', exp: '수용비 및 수수료' },
+    { d: '2026/11/25 15:40:02', out: 890000, memo: '인터넷뱅킹', party: '○○인테리어', exp: '확인 필요' },
+    { d: '2026/11/28 18:02:55', out: 54000, memo: '체크카드', party: 'SK에너지 주유소', exp: '차량비' },
+    { d: '2026/11/30 23:59:59', in: 1284, memo: '결산이자', party: '', exp: '기타예금이자수입' },
+  ]);
+  const rows = [
+    ['입출금거래내역조회'],
+    ['예금주', '○○복지관(예시)'],
+    ['계좌번호', '000-0000-0000-00 (예시)'],
+    ['조회기간', '2026.11.01 ~ 2026.11.30'],
+    [],
+    ['거래일자', '출금금액', '입금금액', '거래후잔액', '거래내용', '거래기록사항', '거래점'],
+  ];
+  for (const t of tx) rows.push([t.d, t.out ? won(t.out) : '0', t.in ? won(t.in) : '0', won(t.bal), t.memo, t.party, '인터넷']);
+  rows.push(['※ 본 내역은 참고용입니다.']);
+  return { name: '예시A_안내줄있는양식.xlsx', account: '운영비 통장(예시A)', rows, expected: tx.map(t => t.exp) };
+}
+
+// 예시 B: 첫 줄이 머리줄이고, 받는 사람 칸과 메모 칸이 따로 있는 양식
+function sampleB() {
+  const tx = withBalance(3500000, [
+    { d: '2026.11.04 10:22:31', memo: 'FBS출금', party: '서울도시가스', out: 112300, exp: '공공요금' },
+    { d: '2026.11.06 09:10:02', memo: '타행이체', party: '○○마트', out: 243000, note: '11월 식재료', exp: '확인 필요' },
+    { d: '2026.11.09 15:33:40', memo: '입금', party: '(주)△△', in: 500000, note: '연말 후원', exp: '비지정후원금' },
+    { d: '2026.11.13 11:00:00', memo: '자동이체', party: '서울시 상수도사업본부', out: 38700, exp: '공공요금' },
+    { d: '2026.11.19 17:20:15', memo: '타행이체', party: '김OO', out: 150000, note: '강사료', exp: '확인 필요' },
+    { d: '2026.11.26 10:05:44', memo: '대체', party: '○○복지재단', in: 2000000, note: '법인전입금', exp: '법인전입금' },
+  ]);
+  const rows = [['거래일시', '적요', '보낸분/받는분', '출금액(원)', '입금액(원)', '잔액(원)', '송금메모', '거래점']];
+  for (const t of tx) rows.push([t.d, t.memo, t.party, t.out || 0, t.in || 0, t.bal, t.note || '', '본점']);
+  return { name: '예시B_머리줄한줄양식.xlsx', account: '후원금 통장(예시B)', rows, expected: tx.map(t => t.exp) };
+}
+
+// 예시 C: 날짜와 시간이 다른 칸, 금액 뒤에 "원", 맨 아래 합계 줄이 있는 양식
+function sampleC() {
+  const tx = withBalance(1200000, [
+    { d: '2026-11-02', t: '08:31:20', memo: '자동이체', desc: 'LGU+ 휴대폰요금', out: 55000, exp: '공공요금' },
+    { d: '2026-11-11', t: '13:44:09', memo: '이자', desc: '보통예금이자', in: 312, exp: '기타예금이자수입' },
+    { d: '2026-11-17', t: '10:12:55', memo: '체크카드', desc: '다이소 목동점', out: 32800, exp: '수용비 및 수수료' },
+    { d: '2026-11-24', t: '16:20:00', memo: '인터넷뱅킹', desc: '근로복지공단 고용산재', out: 96400, exp: '사회보험부담비용' },
+  ]);
+  const rows = [
+    ['[예시은행] 거래내역 조회 결과'],
+    ['거래일자', '거래시간', '적요', '출금(원)', '입금(원)', '내용', '잔액(원)', '거래점명'],
+  ];
+  let sIn = 0, sOut = 0;
+  for (const t of tx) {
+    sIn += t.in || 0; sOut += t.out || 0;
+    rows.push([t.d, t.t, t.memo, t.out ? won(t.out) + '원' : '', t.in ? won(t.in) + '원' : '', t.desc, won(t.bal) + '원', '목동']);
+  }
+  rows.push(['합계', '', '', won(sOut) + '원', won(sIn) + '원', '', '', '']);
+  return { name: '예시C_합계줄있는양식.xlsx', account: '사업비 통장(예시C)', rows, expected: tx.map(t => t.exp) };
+}
+
+const SAMPLES = [sampleA, sampleB, sampleC];
+if (typeof module !== 'undefined') module.exports = { SAMPLES };
+
+</script>
+<script>
+(() => {
+  const C = Core;
+  const $ = id => document.getElementById(id);
+  const won = n => n.toLocaleString('ko-KR');
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+  const state = { files: [], txns: [], res: [], seen: new Set(), rules: loadRules(), simDone: [] };
+
+  function loadRules() {
+    try { const s = localStorage.getItem('demo_rules_v1'); if (s) return JSON.parse(s); } catch (e) {}
+    return JSON.parse(JSON.stringify(C.DEFAULT_RULES));
+  }
+  function saveRules() { try { localStorage.setItem('demo_rules_v1', JSON.stringify(state.rules)); } catch (e) {} }
+
+  function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('show'), 2600); }
+  function setStep(n) { document.querySelectorAll('#steps span').forEach(s => s.classList.toggle('on', Number(s.dataset.s) <= n)); }
+
+  // ---------- 1. 파일 ----------
+  function ingest(name, rows, accountName) {
+    const rep = C.normalizeSheet(rows, name);
+    const { fresh, dup } = rep.error ? { fresh: [], dup: [] } : C.dedupe(rep.txns, state.seen);
+    const account = accountName || name.replace(/\.(xlsx|xls|csv)$/i, '') + ' 통장';
+    const res = fresh.map(t => C.toResolution(t, state.rules, account));
+    state.files.push({ name, rep, fresh: fresh.length, dup: dup.length, account });
+    state.txns.push(...fresh);
+    state.res.push(...res);
+    renderFiles(); renderAll();
+    if (fresh.length) setStep(3);
+  }
+
+  function readFile(file) {
+    const fr = new FileReader();
+    fr.onload = e => {
+      try {
+        const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+        ingest(file.name, rows);
+      } catch (err) { toast(file.name + ': 엑셀을 읽지 못했습니다'); }
+    };
+    fr.readAsArrayBuffer(file);
+  }
+
+  function sampleToRows(s) {
+    // 실제 업로드와 같은 경로: 엑셀로 만들었다가 다시 읽는다
+    const ws = XLSX.utils.aoa_to_sheet(s.rows);
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, '거래내역');
+    const wb2 = XLSX.read(XLSX.write(wb, { type: 'array', bookType: 'xlsx' }), { type: 'array' });
+    return XLSX.utils.sheet_to_json(wb2.Sheets[wb2.SheetNames[0]], { header: 1, raw: true, defval: '' });
+  }
+
+  $('btnSamples').onclick = () => { SAMPLES.forEach(make => { const s = make(); ingest(s.name, sampleToRows(s), s.account); }); };
+  const drop = $('drop');
+  $('fileInput').onchange = e => { [...e.target.files].forEach(readFile); e.target.value = ''; };
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); [...e.dataTransfer.files].forEach(readFile); };
+
+  const FIELD_KO = { date: '일자', time: '시간', out: '출금', in: '입금', bal: '잔액', memo: '적요', party: '거래처', note: '메모' };
+  function renderFiles() {
+    $('files').innerHTML = state.files.map(f => {
+      const r = f.rep;
+      if (r.error) return `<div class="file"><b>${esc(f.name)}</b><div class="bad">${esc(r.error)}</div></div>`;
+      const chips = Object.entries(r.columns).map(([k, v]) => `<span class="chip">${esc(v)} → ${FIELD_KO[k]}</span>`).join('');
+      const skipped = r.skipped.length ? ` · 제외 ${r.skipped.length}줄(${[...new Set(r.skipped.map(s => s.reason))].join(', ')})` : '';
+      return `<div class="file"><b>${esc(f.name)}</b>
+        <div class="meta">머리줄 ${r.headerRow + 1}행에서 찾음 · 거래 ${r.txns.length}건${skipped}</div>
+        <div class="chips">${chips}</div>
+        <div class="meta">새 거래 <b>${f.fresh}</b>건 · 중복이라 건너뜀 <b class="${f.dup ? 'bad' : ''}">${f.dup}</b>건 · 통장 ${esc(f.account)}</div></div>`;
+    }).join('');
+  }
+
+  // ---------- 2~3. 확인 표 ----------
+  function statusBadge(r) {
+    if (r.status === 'rule') return `<span class="badge b-rule" title="걸린 단어: ${esc(r.matched)}">규칙 · ${esc(r.matched)}</span>`;
+    if (r.status === 'edited') return `<span class="badge b-edit">담당자 수정</span>`;
+    return `<span class="badge b-review">확인 필요</span>`;
+  }
+  function options(list, cur, empty) {
+    return (empty ? `<option value="">${empty}</option>` : '') + list.map(v => `<option ${v === cur ? 'selected' : ''} value="${esc(v)}">${esc(v.split(' > ').pop())}</option>`).join('');
+  }
+
+  function renderTable() {
+    const only = $('onlyReview').checked;
+    const head = `<tr><th>승인</th><th>일자</th><th>결의유형</th><th>거래처</th><th>원본 적요·메모</th><th class="num">금액</th><th>예산계정</th><th>과세구분</th><th>자금원천</th><th>상태</th><th></th></tr>`;
+    const body = state.res.map((r, i) => {
+      if (only && r.status === 'rule') return '';
+      const cls = r.status === 'review' ? 'review' : '';
+      const canSave = r.status === 'edited' && r.account;
+      return `<tr class="${cls}" data-i="${i}">
+        <td><input type="checkbox" data-k="approved" ${r.approved ? 'checked' : ''} ${r.account ? '' : 'disabled title="예산계정을 먼저 고르세요"'}></td>
+        <td>${r.date}<span class="muted"> ${r.time.slice(0, 5)}</span></td>
+        <td class="${r.direction === '입금' ? 'in' : 'out'}">${r.type}</td>
+        <td><input type="text" class="vendor" data-k="vendor" value="${esc(r.vendor)}"></td>
+        <td class="muted">${esc([r.memo, r.note].filter(Boolean).join(' · '))}</td>
+        <td class="num ${r.direction === '입금' ? 'in' : 'out'}">${won(r.amount)}</td>
+        <td><select data-k="account">${options(C.ACCOUNTS[r.direction === '입금' ? '수입' : '지출'], r.account, '선택')}</select></td>
+        <td><select data-k="tax">${options(C.TAX_TYPES, r.tax)}</select></td>
+        <td><select data-k="fund">${options(C.FUND_SOURCES, r.fund, '선택')}</select></td>
+        <td>${statusBadge(r)}</td>
+        <td>${canSave ? `<button class="small" data-act="rule">이 거래처 규칙으로 저장</button>` : ''}</td>
+      </tr>`;
+    }).join('');
+    $('tbl').innerHTML = head + body;
+  }
+
+  $('tbl').addEventListener('change', e => {
+    const tr = e.target.closest('tr'); if (!tr) return;
+    const r = state.res[Number(tr.dataset.i)]; const k = e.target.dataset.k;
+    if (k === 'approved') { r.approved = e.target.checked; renderStats(); renderSimReady(); return; }
+    r[k] = e.target.value;
+    if (k !== 'vendor') r.status = 'edited';
+    if (k === 'account' && !r.account) r.approved = false;
+    renderAll();
+  });
+  $('tbl').addEventListener('click', e => {
+    if (e.target.dataset.act !== 'rule') return;
+    const r = state.res[Number(e.target.closest('tr').dataset.i)];
+    const key = r.vendor.trim(); if (!key) { toast('거래처 이름이 비어 있습니다'); return; }
+    state.rules.unshift({ kw: [key], dir: r.direction, account: r.account, tax: r.tax, fund: r.fund, vendor: key, byUser: true });
+    saveRules();
+    let n = 0;
+    state.res.forEach(x => {
+      if (x.status !== 'review') return;
+      const c = C.classify(x, state.rules);
+      if (c.status === 'rule') { Object.assign(x, { account: c.account, tax: c.tax, fund: c.fund, vendor: c.vendor, status: 'rule', matched: c.matched }); n++; }
+    });
+    r.status = 'rule'; r.matched = key;
+    toast(`"${key}" 규칙 저장. 확인 필요였던 다른 거래 ${n}건에도 적용했습니다.`);
+    renderAll();
+  });
+  $('onlyReview').onchange = renderTable;
+  $('btnApproveRule').onclick = () => { state.res.forEach(r => { if (r.status !== 'review' && r.account) r.approved = true; }); renderAll(); };
+  $('btnApproveNone').onclick = () => { state.res.forEach(r => r.approved = false); renderAll(); };
+  $('btnResetRules').onclick = () => { state.rules = JSON.parse(JSON.stringify(C.DEFAULT_RULES)); saveRules(); renderRules(); toast('예시 규칙으로 되돌렸습니다. 새로 올리는 파일부터 적용됩니다.'); };
+
+  function renderStats() {
+    const n = state.res.length, rule = state.res.filter(r => r.status === 'rule').length, rev = state.res.filter(r => r.status === 'review').length,
+      ed = state.res.filter(r => r.status === 'edited').length, ap = state.res.filter(r => r.approved).length;
+    $('stats').innerHTML = [
+      ['전체 거래', n, ''], ['규칙 자동 분류', rule, 'ok'], ['담당자 수정', ed, ''], ['확인 필요', rev, rev ? 'warn' : 'ok'], ['승인', ap, ''],
+    ].map(([l, v, c]) => `<div class="stat ${c}"><div class="n">${v}</div><div class="l">${l}</div></div>`).join('');
+  }
+
+  function renderRules() {
+    $('ruleCount').textContent = state.rules.length;
+    $('rulesTbl').innerHTML = `<tr><th>순서</th><th>걸리는 단어</th><th>입출금</th><th>예산계정</th><th>과세</th><th>자금원천</th><th></th></tr>` +
+      state.rules.map((r, i) => `<tr><td>${i + 1}</td><td>${r.kw.map(esc).join(', ')}${r.byUser ? ' <span class="badge b-edit">담당자 추가</span>' : ''}</td><td>${r.dir || '둘 다'}</td><td>${esc(r.account.split(' > ').pop())}</td><td>${r.tax}</td><td>${r.fund || ''}</td><td><button class="small" data-del="${i}">삭제</button></td></tr>`).join('');
+  }
+  $('rulesTbl').addEventListener('click', e => { const i = e.target.dataset.del; if (i === undefined) return; state.rules.splice(Number(i), 1); saveRules(); renderRules(); });
+
+  // ---------- 4. 검산 ----------
+  function renderRecon() {
+    const rc = C.reconcile(state.txns, state.res);
+    const same = rc.srcCount === rc.resCount && rc.srcIn === rc.resIn && rc.srcOut === rc.resOut;
+    const ap = state.res.filter(r => r.approved);
+    const dup = state.files.reduce((a, f) => a + f.dup, 0), skip = state.files.reduce((a, f) => a + (f.rep.skipped ? f.rep.skipped.length : 0), 0);
+    $('recon').innerHTML = `
+      <div><div class="h">건수 (원본 / 결의 대상)</div><div class="v">${rc.srcCount} / ${rc.resCount}</div></div>
+      <div><div class="h">입금 합계 (원본 / 결의 대상)</div><div class="v">${won(rc.srcIn)} / ${won(rc.resIn)}</div></div>
+      <div><div class="h">출금 합계 (원본 / 결의 대상)</div><div class="v">${won(rc.srcOut)} / ${won(rc.resOut)}</div></div>`;
+    $('reconNote').innerHTML = `<b class="${same ? 'good' : 'bad'}">${same ? '일치' : '불일치, 입력을 막습니다'}</b> · 중복이라 건너뛴 거래 ${dup}건 · 합계·안내 줄 제외 ${skip}줄 · 승인 ${ap.length}건(입금 ${won(ap.filter(r => r.direction === '입금').reduce((a, r) => a + r.amount, 0))}원, 출금 ${won(ap.filter(r => r.direction === '출금').reduce((a, r) => a + r.amount, 0))}원)`;
+    state.reconOk = same;
+  }
+
+  // ---------- 5. 시뮬레이션 ----------
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  function log(html) { const l = $('log'); l.insertAdjacentHTML('beforeend', `<div>${html}</div>`); l.scrollTop = l.scrollHeight; }
+  function renderSimReady() {
+    const ap = state.res.filter(r => r.approved && !state.simDone.includes(r));
+    $('btnSim').disabled = !ap.length || !state.reconOk || state.simRunning;
+    $('simState').textContent = !state.reconOk ? '검산이 맞지 않아 입력할 수 없습니다' : ap.length ? `입력 대기 ${ap.length}건` : state.simDone.length ? `승인한 ${state.simDone.length}건 모두 입력함` : '승인한 거래가 없습니다';
+  }
+  async function press(b, ms) { const el = document.querySelector(`.btns span[data-b="${b}"]`); el.classList.add('hit'); await sleep(ms); el.classList.remove('hit'); }
+  async function fill(id, v, ms) { const el = $(id); el.textContent = v; el.classList.add('fill'); await sleep(ms); el.classList.remove('fill'); }
+  function clearWin() { ['f_date', 'f_type', 'f_account', 'f_pay', 'f_tax', 'f_bank', 'f_counter', 'f_vendor', 'f_fund', 'f_amount'].forEach(id => $(id).textContent = ''); }
+
+  $('btnSim').onclick = async () => {
+    const list = state.res.filter(r => r.approved && !state.simDone.includes(r));
+    if (!list.length) return;
+    state.simRunning = true; renderSimReady();
+    const ms = Number($('speed').value);
+    $('log').innerHTML = '';
+    log(`<b>시작</b> · 승인 ${list.length}건 · 희망이음 로그인은 담당자가 미리 해 둔 상태로 가정`);
+    let seq = state.simDone.length;
+    for (const r of list) {
+      seq++;
+      $('simCount').textContent = `${seq - state.simDone.length} / ${list.length}`;
+      clearWin();
+      log(`<span class="muted">${r.date}</span> ${esc(r.vendor)} ${won(r.amount)}원`);
+      await press('신규', ms); log('&nbsp;&nbsp;[신규]');
+      await fill('f_date', r.date, ms / 2); await fill('f_type', r.type, ms / 2); log('&nbsp;&nbsp;결의정보 입력');
+      await press('행추가', ms); log('&nbsp;&nbsp;[행추가]');
+      await fill('f_account', r.account.split(' > ').pop(), ms / 2); await fill('f_pay', r.payMethod, ms / 3); await fill('f_tax', r.tax, ms / 3);
+      await fill('f_bank', r.bankAccount, ms / 3); await fill('f_counter', r.counterAccount, ms / 3); await fill('f_vendor', r.vendor, ms / 3);
+      await fill('f_fund', r.fund || '(미지정)', ms / 3); await fill('f_amount', won(r.amount), ms / 2); log('&nbsp;&nbsp;결의내역 입력');
+      await press('저장', ms);
+      r.resNo = `시뮬-${r.date.replace(/-/g, '')}-${String(seq).padStart(4, '0')}`;
+      state.simDone.push(r);
+      log(`&nbsp;&nbsp;[저장] → <span class="good">저장 확인, 결의번호 ${r.resNo}</span>`);
+    }
+    log(`<b class="good">끝</b> · 저장 ${list.length}건 · 실패 0건 · 입력한 금액 합계 ${won(list.reduce((a, r) => a + r.amount, 0))}원`);
+    state.simRunning = false; $('btnExport').disabled = false; renderSimReady();
+  };
+
+  $('btnExport').onclick = () => {
+    const rows = [['결의번호(시뮬레이션)', '결의일자', '결의유형', '예산계정', '결제수단', '과세구분', '계좌/카드', '상대계정', '거래처', '자금원천', '금액', '원본 파일', '원본 행']];
+    state.simDone.forEach(r => rows.push([r.resNo, r.date, r.type, r.account, r.payMethod, r.tax, r.bankAccount, r.counterAccount, r.vendor, r.fund, r.amount, r.source, r.row]));
+    const tsv = rows.map(r => r.map(v => String(v ?? '').replace(/[\t\n]/g, ' ')).join('\t')).join('\n');
+    navigator.clipboard.writeText(tsv).then(() => toast(`${state.simDone.length}건 복사했습니다. 엑셀에 붙여넣으면 됩니다.`), () => toast('이 화면에서는 복사가 막혀 있습니다'));
+  };
+
+  // ---------- 보안: AI로 보낼 내용 ----------
+  const BIZ = ['(주)', '주식회사', '공단', '공사', '재단', '마트', '센터', '청', '은행', '주유', '에너지', '인테리어', '요금', '보험', '연금'];
+  const maskParty = v => !v ? '' : BIZ.some(k => v.includes(k)) ? v.replace(/[가-힣]{1}[O○]{1,3}/g, '[이름]') : '[이름 가림]';
+  const maskText = v => String(v || '').replace(/[가-힣][O○]{1,3}/g, '[이름]').replace(/\d{2,6}-\d{2,6}-\d{2,8}/g, '[계좌]');
+  $('btnAiPreview').onclick = () => {
+    const list = state.res.filter(r => r.status === 'review');
+    if (!state.res.length) { $('aiPreview').innerHTML = '<p class="muted">먼저 1단계에서 예시 파일을 올려 주세요.</p>'; return; }
+    if (!list.length) { $('aiPreview').innerHTML = '<p class="muted">확인 필요 거래가 없어 AI로 보낼 것이 없습니다.</p>'; return; }
+    $('aiPreview').innerHTML = `<div class="tablewrap"><table><tr><th>원본 거래처</th><th>AI로 보내는 거래처</th><th>보내는 적요·메모</th><th>입출금</th><th class="num">금액</th><th>보내지 않음</th></tr>` +
+      list.map(r => `<tr><td>${esc(r.vendor)}</td><td><b>${esc(maskParty(r.vendor))}</b></td><td>${esc(maskText([r.memo, r.note].filter(Boolean).join(' · ')))}</td><td>${r.direction}</td><td class="num">${won(r.amount)}</td><td class="muted">계좌, 잔액, 거래시각</td></tr>`).join('') +
+      `</table></div><p class="muted" style="margin:6px 0 0">사업자로 보이는 이름(공단, 마트, (주) 등)은 남기고, 개인으로 보이는 이름은 가립니다. 실제 버전은 기관과 가림 기준을 정합니다.</p>`;
+  };
+
+  function renderAll() {
+    const has = state.res.length > 0;
+    $('secReview').hidden = !has; $('secRecon').hidden = !has; $('secSim').hidden = !has;
+    if (!has) return;
+    renderStats(); renderTable(); renderRules(); renderRecon(); renderSimReady();
+    if (state.res.some(r => r.approved)) setStep(5); else setStep(3);
+  }
+  renderRules();
+})();
+</script>
+</body>
+</html>
